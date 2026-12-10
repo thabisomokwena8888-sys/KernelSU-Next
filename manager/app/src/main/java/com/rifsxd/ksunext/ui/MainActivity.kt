@@ -24,6 +24,17 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -410,6 +421,13 @@ class MainActivity : FragmentActivity() {
                             else -> !isScrollingDown.value && navBarEnabled.value
                         }
 
+                        // Captures the screen content so the nav bar can refract it (liquid glass)
+                        val pageBackground = MaterialTheme.colorScheme.background
+                        val glassBackdrop = rememberLayerBackdrop {
+                            drawRect(pageBackground)
+                            drawContent()
+                        }
+
                         Scaffold(
                             contentWindowInsets = WindowInsets(0, 0, 0, 0)
                         ) { innerPadding ->
@@ -447,6 +465,7 @@ class MainActivity : FragmentActivity() {
                                     val hostModifier = Modifier
                                         .padding(innerPadding)
                                         .fillMaxSize()
+                                        .layerBackdrop(glassBackdrop)
                                         .horizontalSwipeNavigator(
                                             currentRoute = currentRoute,
                                             destinations = visibleDestinations,
@@ -558,7 +577,7 @@ class MainActivity : FragmentActivity() {
                                     enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                                     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                                 ) {
-                                    BottomBar(navController, lastValidNavbarSelection)
+                                    BottomBar(navController, lastValidNavbarSelection, glassBackdrop)
                                 }
                             }
                         }
@@ -701,7 +720,8 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun BottomBar(
     navController: NavHostController,
-    lastValidSelection: MutableState<Int>
+    lastValidSelection: MutableState<Int>,
+    backdrop: Backdrop
 ) {
     val navigator = navController.rememberDestinationsNavigator()
     val isManager = Natives.isManager
@@ -774,11 +794,35 @@ private fun BottomBar(
                 .padding(horizontal = horizontalScreenPadding, vertical = 14.dp),
             contentAlignment = Alignment.Center
         ) {
-            Surface(
-                modifier = Modifier.wrapContentWidth(),
-                shape = RoundedCornerShape(24.dp),
-                tonalElevation = 3.dp,
-                shadowElevation = 8.dp
+            // iOS-style liquid glass: the bar refracts + blurs the content behind it.
+            // Backdrop effects need Android 12+, the lens (refraction) needs Android 13+.
+            val glassSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            val lensSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+            val barTint = if (isLight) Color.White.copy(alpha = 0.40f)
+                else MaterialTheme.colorScheme.surface.copy(alpha = 0.35f)
+            val barModifier = if (glassSupported) {
+                Modifier.drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        vibrancy()
+                        blur(6.dp.toPx())
+                        if (lensSupported) lens(22.dp.toPx(), 30.dp.toPx())
+                    },
+                    onDrawSurface = { drawRect(barTint) }
+                )
+            } else {
+                Modifier
+                    .shadow(8.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+            }
+
+            Box(
+                modifier = Modifier
+                    .wrapContentWidth()
+                    .then(barModifier)
             ) {
                 val itemSize = 56.dp
                 val itemSpacing = 4.dp
@@ -865,13 +909,29 @@ private fun BottomBar(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
+                                val accent = MaterialTheme.colorScheme.primary
+                                val pillTint = accent.copy(alpha = if (isDraggingPill) 0.30f else 0.20f)
+                                val pillModifier = if (glassSupported) {
+                                    Modifier.drawBackdrop(
+                                        backdrop = backdrop,
+                                        shape = { CircleShape },
+                                        effects = {
+                                            vibrancy()
+                                            blur(4.dp.toPx())
+                                            if (lensSupported) lens(14.dp.toPx(), 18.dp.toPx())
+                                        },
+                                        onDrawSurface = { drawRect(pillTint) }
+                                    )
+                                } else {
+                                    Modifier.background(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = CircleShape
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
                                         .size(itemSize)
-                                        .background(
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                            shape = RoundedCornerShape(16.dp)
-                                        )
+                                        .then(pillModifier)
                                 )
                             }
                         }
